@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>آزمون عملی ترمینال Debian</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f5f7;color:#17212b;font-family:Tahoma,Arial,sans-serif}
+main{max-width:900px;margin:24px auto;padding:16px}
+.card{background:#fff;border:1px solid #dce2e8;border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px #17212b0a}
+h1{font-size:22px;margin:0 0 8px}p{line-height:1.9;margin:6px 0}
+label{display:block;font-weight:bold;margin:12px 0 6px}
+input{width:100%;padding:12px;border:1px solid #b9c3ce;border-radius:8px;font-size:16px}
+button{border:0;border-radius:8px;padding:11px 16px;font-size:15px;cursor:pointer;background:#1769aa;color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+.secondary{background:#e8eef4;color:#17212b}
+#terminal{background:#101713;color:#e5eee7;border-radius:12px;padding:14px;direction:ltr;text-align:left;font-family:Consolas,Monaco,monospace;min-height:300px;max-height:430px;overflow:auto;white-space:pre-wrap;word-break:break-word;line-height:1.55}
+.prompt{color:#8ee59b}
+.termrow{display:flex;direction:ltr;gap:8px;align-items:center;margin-top:10px;background:#101713;padding:10px;border-radius:10px}
+.termrow span{color:#8ee59b;font-family:monospace;white-space:nowrap}
+.termrow input{direction:ltr;text-align:left;background:#101713;color:#fff;border:0;outline:0;font-family:monospace;padding:8px;min-width:0}
+.meta{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.pill{background:#edf3f8;border-radius:20px;padding:6px 10px;font-size:13px}
+#exam{display:none}
+#report{display:none}
+small{color:#5d6874}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+ul{line-height:2}
+</style>
+</head>
+<body>
+<main>
+<section class="card" id="intro">
+<h1>آزمون عملی ترمینال Debian</h1>
+<p>نام خود را وارد کنید و آزمون را شروع کنید. مدت آزمون ۲۰ دقیقه است. دستورات در یک محیط آموزشی شبیه‌سازی می‌شوند.</p>
+<label for="student">نام و نام خانوادگی</label>
+<input id="student" autocomplete="name" placeholder="نام خود را وارد کنید">
+<div class="actions"><button id="start">شروع آزمون</button></div>
+<p><small>توجه: این نسخه آزمایشی است و به سرور مدرسه متصل نیست.</small></p>
+</section>
+<section class="card" id="exam">
+<div class="meta">
+<strong id="studentLabel"></strong>
+<span class="pill">زمان باقی‌مانده: <b id="timer">20:00</b></span>
+<span class="pill">نمره فعلی: <b id="score">۰</b> از ۲۰</span>
+</div>
+<h2>سؤالات</h2>
+<ol>
+<li>نام کاربری خود را نمایش دهید. (۳ نمره)</li>
+<li>در پوشه Home خود پوشه‌ای به نام <code>teacher</code> بسازید. (۴ نمره)</li>
+<li>داخل <code>teacher</code> پوشه‌ای به نام <code>student</code> ایجاد کنید. (۴ نمره)</li>
+<li>پوشه <code>student</code> را به <code>Documents</code> منتقل کنید. (۵ نمره)</li>
+<li>محتویات پوشه <code>Documents</code> را نمایش دهید. (۴ نمره)</li>
+</ol>
+<div id="terminal" aria-live="polite"></div>
+<div class="termrow"><span id="prompt">student@debian:~$</span><input id="command" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type a command and press Enter"><button id="run">اجرا</button></div>
+<div class="actions">
+<button class="secondary" id="clear">پاک کردن صفحه</button>
+<button id="finish">پایان و دریافت گزارش</button>
+</div>
+<p><small>دستورات قابل استفاده: whoami, pwd, ls, cd, mkdir, mv, help, clear</small></p>
+</section>
+<section class="card" id="report">
+<h2>گزارش آزمون</h2>
+<p id="reportText"></p>
+<p id="reportDetails"></p>
+<div class="actions"><button id="download">دریافت فایل گزارش</button></div>
+</section>
+</main>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+let student="",cwd="/home/student",dirs=[],log=[],started=0,deadline=0,timerId=null,finished=false,lastReport=null;
+const initial=()=>["/home/student","/home/student/Desktop","/home/student/Documents"];
+const resolve=(p,base=cwd)=>{
+ if(!p||p==="~")return "/home/student";
+ let raw=p.startsWith("/")?p:(p.startsWith("~")?"/home/student"+p.slice(1):base+"/"+p);
+ let stack=[];raw.split("/").forEach(x=>{if(!x||x===".")return;if(x==="..")stack.pop();else stack.push(x)});
+ return "/"+stack.join("/");
+};
+const name=p=>p.split("/").filter(Boolean).pop()||"/";
+const exists=p=>dirs.includes(p);
+function print(s){const line=document.createElement("div");line.textContent=s; $("terminal").appendChild(line);$("terminal").scrollTop=$("terminal").scrollHeight;}
+function prompt(){return "student@debian:"+ (cwd==="/home/student"?"~":cwd.replace("/home/student","~"))+"$";}
+function grade(){
+ const checks=[
+  {ok:log.some(x=>x.command==="whoami"),points:3,label:"اجرای whoami"},
+  {ok:exists("/home/student/teacher"),points:4,label:"ساخت پوشه teacher"},
+  {ok:exists("/home/student/teacher/student")||exists("/home/student/Documents/student"),points:4,label:"ساخت پوشه student"},
+  {ok:exists("/home/student/Documents/student")&&!exists("/home/student/teacher/student"),points:5,label:"انتقال پوشه student"},
+  {ok:log.some(x=>x.command==="ls"&&(x.args==="/home/student/Documents"||x.args==="~/Documents"||x.args==="Documents")&&x.output.includes("student")),points:4,label:"نمایش محتویات Documents"}
+ ];
+ return {score:checks.reduce((s,c)=>s+(c.ok?c.points:0),0),checks};
+}
+function run(){
+ if(finished)return;
+ if(Date.now()>deadline){finish();return}
+ const input=$("command"),s=input.value.trim();if(!s)return;input.value="";
+ const a=s.split(/\s+/),c=a[0],arg=a.slice(1).join(" ");let out="",before=cwd;
+ if(c==="whoami")out="student";
+ else if(c==="pwd")out=cwd;
+ else if(c==="help")out="Commands: whoami, pwd, ls, cd, mkdir, mv, help, clear";
+ else if(c==="clear"){$("terminal").innerHTML="";return}
+ else if(c==="ls"){
+  const t=arg?resolve(arg):cwd;
+  if(!exists(t))out="ls: cannot access '"+arg+"': No such file or directory";
+  else{const children=dirs.filter(x=>x!==t&&x.startsWith(t==="/" ? "/" : t+"/")&&x.slice((t==="/" ? 1:t.length+1)).indexOf("/")===-1).map(name);out=children.length?children.join("    "):"(empty directory)";}
+ }else if(c==="mkdir"){
+  if(!arg)out="mkdir: missing operand";
+  else{const t=resolve(arg),parent=t.slice(0,t.lastIndexOf("/"))||"/";
+   if(exists(t))out="mkdir: cannot create directory '"+arg+"': File exists";
+   else if(!exists(parent))out="mkdir: cannot create directory '"+arg+"': No such file or directory";
+   else dirs.push(t);
+  }
+ }else if(c==="mv"){
+  const parts=a.slice(1);if(parts.length!==2)out="mv: missing file operand";
+  else{const src=resolve(parts[0]),dest=resolve(parts[1]);
+   if(!exists(src))out="mv: cannot stat '"+parts[0]+"': No such file or directory";
+   else{const t=exists(dest)?dest+"/"+name(src):dest,parent=t.slice(0,t.lastIndexOf("/"))||"/";
+    if(!exists(parent))out="mv: cannot move: destination directory does not exist";
+    else if(exists(t))out="mv: cannot move: destination already exists";
+    else{dirs=dirs.filter(x=>x!==src&&!x.startsWith(src+"/"));dirs.push(t);}
+   }
+  }
+ }else if(c==="cd"){
+  const t=arg?resolve(arg):"/home/student";
+  if(exists(t))cwd=t;else out="bash: cd: "+arg+": No such file or directory";
+ }else out="bash: "+c+": command not found";
+ log.push({command:c,args:arg,output:out,cwd:before,time:new Date().toISOString()});
+ if(out)print(out);
+ $("prompt").textContent=prompt();$("score").textContent=grade().score.toLocaleString("fa-IR");
+}
+function tick(){
+ const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+ $("timer").textContent=String(Math.floor(left/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0");
+ if(left<=0)finish();
+}
+function start(){
+ student=$("student").value.trim();if(!student){alert("لطفاً نام خود را وارد کنید.");return}
+ dirs=initial();cwd="/home/student";log=[];finished=false;started=Date.now();deadline=started+20*60*1000;
+ $("intro").style.display="none";$("exam").style.display="block";$("studentLabel").textContent="دانش‌آموز: "+student;
+ $("terminal").innerHTML="";print("Debian GNU/Linux — educational terminal simulator");print("Welcome, "+student+". Type help for available commands.");print("");
+ $("prompt").textContent=prompt();$("score").textContent="۰";$("command").focus();
+ timerId=setInterval(tick,500);tick();
+}
+function finish(){
+ if(finished)return;
+ finished=true;
+ clearInterval(timerId);
+ $("command").disabled=true;
+ $("run").disabled=true;
+ $("finish").disabled=true;
+
+ const g=grade();
+
+ lastReport={
+  student,
+  score:g.score,
+  maxScore:20,
+  startedAt:new Date(started).toISOString(),
+  finishedAt:new Date().toISOString(),
+  checks:g.checks,
+  commands:log,
+  finalDirectories:dirs
+ };
+
+ $("report").style.display="block";
+ $("reportText").textContent=student+"، نمره شما: "+g.score+" از ۲۰";
+ $("reportDetails").textContent=g.checks.map(
+  x=>(x.ok?"✓ ":"✗ ")+x.label+" ("+x.points+" نمره)"
+ ).join(" | ");
+
+ $("report").scrollIntoView({behavior:"smooth"});
+
+ // ارسال خودکار گزارش به Google Sheets
+ fetch("https://script.google.com/macros/s/AKfycbyPdBxArygo021oD3wcPOeyyoUmsKyN_22XoDRc4yvlBz5TNx_8PqgU7PaKYDxMqmtZ/exec",{
+  method:"POST",
+  mode:"no-cors",
+  headers:{"Content-Type":"text/plain;charset=utf-8"},
+  body:JSON.stringify(lastReport)
+ });
+
+}
+$("start").addEventListener("click",start);$("run").addEventListener("click",run);$("command").addEventListener("keydown",e=>{if(e.key==="Enter")run()});
+$("clear").addEventListener("click",()=>$("terminal").innerHTML="");
+$("finish").addEventListener("click",finish);
+$("download").addEventListener("click",()=>{
+ const blob=new Blob([JSON.stringify(lastReport,null,2)],{type:"application/json"});
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="debian-exam-"+student.replace(/\s+/g,"-")+".json";a.click();URL.revokeObjectURL(url);
+});
+})();
+</script>
+</body>
+</html>
